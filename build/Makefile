@@ -690,6 +690,9 @@ endif
 	# Docker >=24.0.6
 	docker buildx imagetools create --tag $(ping_tag) $(push_ping_manifest)
 
+push-ping-image-amd64-goals: $(ensure-build-image) build-ping-image-amd64
+	docker tag $(ping_amd64_tag) europe-west1-docker.pkg.dev/prj-comm-artifacts-g000/services/images/agones-ping:$(VERSION)-ping-patch-0
+	docker push europe-west1-docker.pkg.dev/prj-comm-artifacts-g000/services/images/agones-ping:$(VERSION)-ping-patch-0
 
 push-ping-image-amd64: $(ensure-build-image) build-ping-image-amd64
 	docker push $(ping_amd64_tag)

@@ -19,12 +19,11 @@ import (
 	"context"
 	"math"
 	"net"
-	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agones.dev/agones/pkg/util/runtime"
-
 	"github.com/pkg/errors"
 
 	"github.com/sirupsen/logrus"
@@ -45,6 +44,7 @@ type udpServer struct {
 	limits      map[string]*visitor
 	healthMutex sync.RWMutex
 	health      bool
+	stop        atomic.Bool
 }
 
 // visitor tracks when a visitor last sent
@@ -78,6 +78,10 @@ func (u *udpServer) run(ctx context.Context) {
 	if err != nil {
 		logger.WithError(err).Fatal("Could not start udp server")
 	}
+	go func() {
+		<-ctx.Done()
+		u.stop.Store(true)
+	}()
 
 	go func() {
 		defer u.unhealthy()
@@ -100,25 +104,25 @@ func (u *udpServer) cleanUp() {
 }
 
 // readWriteLoop reads the UDP packet in, and then echos the data back
-// in a rate limited way
 func (u *udpServer) readWriteLoop(ctx context.Context) {
 	go func() {
 		defer u.unhealthy()
+		b := make([]byte, 1024)
 		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-				b := make([]byte, 1024)
-				_, sender, err := u.conn.ReadFrom(b)
-				if err != nil {
-					if ctx.Err() != nil && err == os.ErrClosed {
-						return
-					}
-					u.logger.WithError(err).Error("Error reading udp packet")
-					continue
+			n, sender, err := u.conn.ReadFrom(b)
+			if err != nil {
+				if errors.Is(err, net.ErrClosed) {
+					return
 				}
-				go u.rateLimitedEchoResponse(b, sender)
+				u.logger.WithError(err).Error("error reading udp packet")
+				continue
+			}
+			_, err = u.conn.WriteTo(b[:n], sender)
+			if err != nil {
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
+				u.logger.WithError(err).Error("error sending returning udp packet")
 			}
 		}
 	}()
